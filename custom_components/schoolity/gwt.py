@@ -254,6 +254,8 @@ def _looks_like_name(s: str) -> bool:
         return False
     if "/" in s or s.startswith(("java.", "schoolutil.", "com.")) or "@" in s:
         return False
+    if re.match(r"^[a-z]:", s) or (":" in s and " " not in s):
+        return False  # sammansatta ID:n som v:<kurs>:<elev>:<år>
     return "målen" not in s.lower()  # prognosvärden, inte kursnamn
 
 
@@ -280,6 +282,8 @@ def course_names(tables: list[list[str]], ids: list[str]) -> dict[str, str]:
                 continue
             i = t.index(cid)
             for s in t[i + 1: i + 4]:
+                if cid in s:
+                    continue
                 if _SHORT_ID.match(s) or _UUID.match(s):
                     break
                 if _looks_like_name(s):
