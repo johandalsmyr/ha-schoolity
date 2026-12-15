@@ -2,14 +2,17 @@
 from __future__ import annotations
 
 from homeassistant.components.sensor import SensorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, GOAL_OK
 from .entity import SchoolityEntity
+from .gwt import WEEKDAYS
 
 
 async def async_setup_entry(hass, entry, async_add_entities):
     c = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([MessagesSensor(c), GoalsSensor(c)])
+    async_add_entities([MessagesSensor(c), GoalsSensor(c), AssignmentsSensor(c),
+                        MenuTodaySensor(c)])
 
 
 class MessagesSensor(SchoolityEntity, SensorEntity):
@@ -60,4 +63,75 @@ class GoalsSensor(SchoolityEntity, SensorEntity):
             "ej_bedomda": len(d["evaluations"]) - d["evaluated"],
             "risk": [{"kurs": e["course"], "prognos": e["evaluation"]} for e in d["goal_risk"]],
             "per_kurs": {e["course"]: e["evaluation"] or "–" for e in d["evaluations"]},
+        }
+
+
+def _local(dt):
+    return dt_util.as_local(dt) if dt else None
+
+
+class AssignmentsSensor(SchoolityEntity, SensorEntity):
+    """Antal kommande uppgifter (prov, läxor) med förfallodatum från idag."""
+
+    _attr_icon = "mdi:clipboard-text-clock-outline"
+    _attr_native_unit_of_measurement = "st"
+
+    def __init__(self, c):
+        super().__init__(c, "assignments", "Kommande uppgifter")
+
+    def _upcoming(self):
+        today = dt_util.start_of_local_day()
+        return [a for a in self.coordinator.data.get("assignments", [])
+                if a["due"] and _local(a["due"]) >= today]
+
+    @property
+    def native_value(self):
+        return len(self._upcoming())
+
+    @property
+    def extra_state_attributes(self):
+        def fmt(a):
+            return {"amne": a["subject"], "titel": a["title"],
+                    "datum": _local(a["due"]).isoformat() if a["due"] else None,
+                    "beskrivning": a["description"][:400]}
+        up = self._upcoming()
+        past = [a for a in self.coordinator.data.get("assignments", []) if a not in up]
+        nxt = up[0] if up else None
+        return {
+            "nasta_titel": nxt["title"] if nxt else None,
+            "nasta_amne": nxt["subject"] if nxt else None,
+            "nasta_datum": _local(nxt["due"]).isoformat() if nxt else None,
+            "kommande": [fmt(a) for a in up[:15]],
+            "senaste": [fmt(a) for a in past[-5:][::-1]],
+        }
+
+
+class MenuTodaySensor(SchoolityEntity, SensorEntity):
+    """Dagens lunch enligt skolans matsedel i Schoolity."""
+
+    _attr_icon = "mdi:silverware-fork-knife"
+
+    def __init__(self, c):
+        super().__init__(c, "menu_today", "Lunch idag")
+
+    def _today(self):
+        menu = self.coordinator.data.get("menu") or {}
+        if menu.get("week") and menu["week"] != dt_util.now().isocalendar().week:
+            return None  # matsedeln gäller en annan vecka
+        day = WEEKDAYS[dt_util.now().weekday()]
+        return next((d for d in menu.get("days", []) if d["day"] == day), None)
+
+    @property
+    def native_value(self):
+        d = self._today()
+        if not d or not d["dishes"]:
+            return None
+        return " / ".join(d["dishes"])[:255]
+
+    @property
+    def extra_state_attributes(self):
+        menu = self.coordinator.data.get("menu") or {}
+        return {
+            "vecka": menu.get("week"),
+            "veckans_matsedel": {d["day"]: d["dishes"] for d in menu.get("days", [])},
         }

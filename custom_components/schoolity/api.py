@@ -10,12 +10,13 @@ from yarl import URL
 
 from .const import (
     APP_MODULE, APP_PERMUTATION, BASE, GOAL_OK, HOME_LOGIN_POLICY, HOME_MODULE,
-    HOME_PERMUTATION, POLICY_APPLOGIN, POLICY_LOGIN, POLICY_RPC,
+    HOME_PERMUTATION, POLICY_APPLOGIN, POLICY_ASSIGNMENT, POLICY_LOGIN, POLICY_RPC,
 )
 from .gwt import (
-    GwtError, GwtResponse, build_request, find_namespaces, find_students,
-    parse_bundle_messages, parse_course_evaluations, parse_response,
-    parse_subject_names, subject_display_name, user_id_candidates,
+    GwtError, GwtResponse, build_request, find_namespaces, find_page_id, find_students,
+    page_html, parse_assignments, parse_bundle_messages, parse_course_evaluations,
+    parse_menu, parse_response, parse_subject_names, student_user_id,
+    subject_display_name, user_id_candidates,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ class SchoolityClient:
         self._token: str | None = None
         self._bundle: GwtResponse | None = None
         self._subjects: dict[str, str] = {}
+        self._menu_page: str | None = None
 
     # ---------- låg nivå ----------
     def _set_cookie(self, name: str, value: str) -> None:
@@ -199,6 +201,56 @@ class SchoolityClient:
         _LOGGER.debug("Ämnen från getCompactProject: %s", names)
         return names
 
+    async def _assignments(self) -> list[dict]:
+        """Elevens uppgifter/läxor/prov för läsåret."""
+        uid = student_user_id(self._bundle, self.student_id) if self._bundle else None
+        if not uid:
+            _LOGGER.debug("Hittade inget användar-ID för eleven, hoppar över uppgifter")
+            return []
+        raw_int = ("raw", [("s", "java.lang.Integer/3438268394"), school_year()])
+        body = build_request(APP_MODULE, POLICY_ASSIGNMENT,
+                             "schoolutil.client.interfaces.rpc.RPCServiceAssignment",
+                             "loadChildAssignmentPosts",
+                             ["java.lang.Integer/3438268394", _STR], [raw_int, uid])
+        resp = await self._post("/rpcassignment?method=loadChildAssignmentPosts", body,
+                                APP_MODULE, APP_PERMUTATION)
+        items = parse_assignments(resp)
+        if any(a["subject_id"] not in self._subjects for a in items):
+            try:
+                self._subjects = await self._subject_names()
+            except (GwtError, SchoolityError, ValueError, IndexError) as err:
+                _LOGGER.debug("Kunde inte hämta ämnesnamn: %s", err)
+        for a in items:
+            abbr = self._subjects.get(a["subject_id"])
+            a["subject"] = subject_display_name(abbr) if abbr else a["subject_id"]
+        items.sort(key=lambda a: a["due"] or a["created"])
+        return items
+
+    async def _menu(self) -> dict | None:
+        """Matsedeln från skolans egen sida i Schoolity (titel som innehåller 'Matsedel')."""
+        if not self.namespace:
+            return None
+        if not self._menu_page:
+            body = self._app("schoolutil.client.RPCService", "loadCustomPages",
+                             [_STR, "Z"], [self.namespace, False])
+            resp = await self._post("/rpc?method=loadCustomPages", body, APP_MODULE, APP_PERMUTATION)
+            self._menu_page = find_page_id(resp, "matsedel")
+            if not self._menu_page:
+                _LOGGER.debug("Skolan har ingen sida som heter Matsedel")
+                return None
+        body = self._app("schoolutil.client.RPCService", "loadCustomPage",
+                         [_STR, _STR], [self.namespace, self._menu_page])
+        resp = await self._post("/rpc?method=loadCustomPage", body, APP_MODULE, APP_PERMUTATION)
+        return parse_menu(page_html(resp))
+
+    async def _optional(self, name: str, fn, default):
+        """Hämta en del som inte får stoppa resten om den går fel."""
+        try:
+            return await self._call(fn)
+        except (SchoolityError, GwtError, ValueError, IndexError, KeyError, TypeError) as err:
+            _LOGGER.warning("Kunde inte hämta %s från Schoolity: %s", name, err)
+            return default
+
     async def _call(self, fn):
         try:
             return await fn()
@@ -224,6 +276,8 @@ class SchoolityClient:
         messages = parse_bundle_messages(self._bundle) if self._bundle else []
         evals = await self._call(self._evaluations)
         with_eval = [e for e in evals if e["evaluation"]]
+        assignments = await self._optional("uppgifter", self._assignments, [])
+        menu = await self._optional("matsedel", self._menu, None)
         return {
             "student_id": self.student_id,
             "student_name": self.student_name,
@@ -233,6 +287,8 @@ class SchoolityClient:
             "goal_ok": sum(1 for e in with_eval if e["evaluation"] == GOAL_OK),
             "goal_risk": [e for e in with_eval if e["evaluation"] != GOAL_OK],
             "evaluated": len(with_eval),
+            "assignments": assignments,
+            "menu": menu,
         }
 
 

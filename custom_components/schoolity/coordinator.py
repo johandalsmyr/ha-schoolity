@@ -10,7 +10,7 @@ from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator, UpdateFailed
 
 from .api import AuthError, SchoolityClient, SchoolityError
-from .const import DOMAIN, EVENT_NEW_MESSAGE, SCAN_MINUTES
+from .const import DOMAIN, EVENT_NEW_ASSIGNMENT, EVENT_NEW_MESSAGE, SCAN_MINUTES
 from .gwt import GwtError
 
 _LOGGER = logging.getLogger(__name__)
@@ -22,6 +22,7 @@ class SchoolityCoordinator(DataUpdateCoordinator[dict]):
         self.client = client
         self.entry = entry
         self._seen: set[str] | None = None
+        self._seen_assignments: set[tuple] | None = None
 
     async def _async_update_data(self) -> dict:
         try:
@@ -43,4 +44,15 @@ class SchoolityCoordinator(DataUpdateCoordinator[dict]):
                         "author": m["author"], "text": m["text"],
                     })
         self._seen = (self._seen or set()) | ids
+
+        keys = {(a["title"], a["created"]) for a in data["assignments"]}
+        if self._seen_assignments is not None:
+            for a in data["assignments"]:
+                if (a["title"], a["created"]) not in self._seen_assignments:
+                    self.hass.bus.async_fire(EVENT_NEW_ASSIGNMENT, {
+                        "student": data["student_name"], "subject": a["subject"],
+                        "title": a["title"], "description": a["description"],
+                        "due": a["due"].isoformat() if a["due"] else None,
+                    })
+        self._seen_assignments = (self._seen_assignments or set()) | keys
         return data

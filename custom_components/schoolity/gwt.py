@@ -289,3 +289,115 @@ def resp_str(resp: GwtResponse, v) -> str | None:
 
 def subject_display_name(abbr: str) -> str:
     return SUBJECT_NAMES.get(abbr, abbr)
+
+
+# ---------- uppgifter (RPCServiceAssignment.loadChildAssignmentPosts) ----------
+_DATE_T = "java.util.Date/3385151746"
+
+
+def _to_dt(v) -> datetime | None:
+    return datetime.fromtimestamp(decode_long(v) / 1000, tz=timezone.utc) if isinstance(v, str) else None
+
+
+def html_to_text(html: str) -> str:
+    """Enkel HTML -> text med radbrytningar."""
+    import html as _html
+    s = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</li>|</tr>|</h\d>", "\n", html or "")
+    s = re.sub(r"<[^>]+>", "", s)
+    s = _html.unescape(s).replace("\xa0", " ")
+    lines = [re.sub(r"\s+", " ", ln).strip() for ln in s.split("\n")]
+    return "\n".join(ln for ln in lines if ln)
+
+
+def parse_assignments(resp: GwtResponse) -> list[dict]:
+    """-> [{subject_id, title, created, due, description}].
+
+    En uppgift ligger i dataströmmen som [..., datumvärde, Date, ...(22)..., titel,
+    ...(4)..., ämnes-ID, String]; förfallodatum och beskrivning följer längre fram.
+    """
+    t, d = resp.table, resp.data
+    try:
+        date_t = t.index(_DATE_T) + 1
+        str_t = t.index(_STR_T) + 1
+    except ValueError:
+        return []
+    out, seen = [], set()
+    for i in range(25, len(d) - 1):
+        sid = resp_str(resp, d[i])
+        if not (sid and _SUBJECT_ID.match(sid) and d[i + 1] == str_t):
+            continue
+        title = resp_str(resp, d[i - 5])
+        if not title or d[i - 24] != date_t:
+            continue
+        created = _to_dt(d[i - 25])
+        if created is None:
+            continue
+        due, desc = None, ""
+        for j in range(i + 1, min(i + 90, len(d) - 1)):
+            if d[j] == date_t:
+                v = _to_dt(d[j - 1])
+                if v and v != created:
+                    due = v
+                    desc = resp_str(resp, d[j + 1]) or ""
+                    break
+        key = (title, created)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append({"subject_id": sid, "title": title, "created": created, "due": due,
+                    "description": html_to_text(desc) if "<" in desc or "&" in desc else desc})
+    return out
+
+
+_STR_T = "java.lang.String/2004016611"
+
+
+def student_user_id(resp: GwtResponse, student_id: str | None) -> str | None:
+    """Elevens användar-UUID: står strax efter elev-ID:t i loadLoginBundle."""
+    t = resp.table
+    if not student_id or student_id not in t:
+        return None
+    i = t.index(student_id)
+    return next((s for s in t[i + 1: i + 5] if _UUID.match(s)), None)
+
+
+# ---------- matsedel (egen sida i Schoolity) ----------
+_PAGE_ID = re.compile(r"^p[0-9A-Za-z$_]{6}$")
+WEEKDAYS = ["Måndag", "Tisdag", "Onsdag", "Torsdag", "Fredag", "Lördag", "Söndag"]
+
+
+def find_page_id(resp: GwtResponse, title_word: str) -> str | None:
+    """loadCustomPages -> ID för sidan vars titel innehåller title_word."""
+    t = resp.table
+    for i, s in enumerate(t):
+        if title_word.lower() in s.lower() and i and _PAGE_ID.match(t[i - 1]):
+            return t[i - 1]
+    return None
+
+
+def page_html(resp: GwtResponse) -> str:
+    """loadCustomPage -> sidans HTML (längsta strängen med taggar)."""
+    cands = [s for s in resp.table if "<" in s and ">" in s]
+    return max(cands, key=len) if cands else ""
+
+
+def parse_menu(html: str) -> dict:
+    """-> {"week": int|None, "days": [{"day": "Måndag", "dishes": [...]}]}."""
+    week, days, cur = None, [], None
+    for line in html_to_text(html).split("\n"):
+        m = re.match(r"(?i)^vecka\s*(\d{1,2})\b", line)
+        if m:
+            week = int(m.group(1))
+            continue
+        day = next((w for w in WEEKDAYS if line.lower().rstrip(":") == w.lower()), None)
+        if day:
+            cur = {"day": day, "dishes": []}
+            days.append(cur)
+            continue
+        if cur is None:
+            continue
+        if cur["dishes"] and line[:1].islower():
+            cur["dishes"][-1] += " " + line  # fortsättning på föregående rätt
+        else:
+            cur["dishes"].append(line)
+    return {"week": week, "days": days}

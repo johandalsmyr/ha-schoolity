@@ -1,6 +1,6 @@
 # Schoolity för Home Assistant
 
-Inofficiell integration som hämtar meddelanden och prognoser ("Når målen") för en elev från [Schoolity](https://www.schoolity.com).
+Inofficiell integration som hämtar meddelanden, prognoser ("Når målen"), uppgifter/prov och skolans matsedel för en elev från [Schoolity](https://www.schoolity.com).
 
 ## Installation
 
@@ -20,11 +20,16 @@ Kopiera `custom_components/schoolity` till `config/custom_components/` och start
 | `sensor.…_meddelanden` | Antal meddelanden; de senaste 10 finns som attribut |
 | `sensor.…_prognos` | `Når målen`, `Risk i N ämnen` eller `Ingen prognos`; per kurs som attribut |
 | `binary_sensor.…_risk_att_inte_na_malen` | På om någon kurs har annan prognos än "Når målen" |
+| `sensor.…_kommande_uppgifter` | Antal prov/läxor med datum från idag; nästa uppgift och listor som attribut |
+| `sensor.…_lunch_idag` | Dagens lunch; hela veckans matsedel som attribut (kräver att skolan har en sida "Matsedel" i Schoolity) |
 
 Data hämtas var 30:e minut.
 
-## Händelse
-Nya meddelanden skickar händelsen `schoolity_new_message` med `student`, `title`, `author` och `text` – använd den t.ex. för notiser:
+## Händelser
+- `schoolity_new_message` – nytt meddelande: `student`, `title`, `author`, `text`
+- `schoolity_new_assignment` – ny uppgift/prov: `student`, `subject`, `title`, `description`, `due`
+
+Exempel på notis:
 
 ```yaml
 trigger:
