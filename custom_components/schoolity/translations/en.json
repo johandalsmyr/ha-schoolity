@@ -1,0 +1,19 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Logga in i Schoolity",
+        "data": {
+          "email": "E-post",
+          "password": "Lösenord",
+          "student_id": "Elev-ID (valfritt, t.ex. s1Ab2Cd)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth": "Fel e-post eller lösenord",
+      "cannot_connect": "Kunde inte ansluta – se loggen"
+    },
+    "abort": {"already_configured": "Kontot är redan tillagt"}
+  }
+}

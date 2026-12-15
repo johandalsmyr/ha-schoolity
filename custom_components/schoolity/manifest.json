@@ -1,0 +1,14 @@
+{
+  "domain": "schoolity",
+  "name": "Schoolity",
+  "codeowners": [
+    "@johandalsmyr"
+  ],
+  "config_flow": true,
+  "dependencies": [],
+  "documentation": "https://github.com/johandalsmyr/ha-schoolity",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/johandalsmyr/ha-schoolity/issues",
+  "requirements": [],
+  "version": "0.1.0"
+}
