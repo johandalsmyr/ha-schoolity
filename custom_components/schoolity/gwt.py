@@ -244,51 +244,48 @@ def find_namespaces(resp: GwtResponse) -> tuple[str | None, str | None]:
     return ns, concern
 
 
-_SHORT_ID = re.compile(r"^[a-z][0-9A-Za-z$_]{6}$")
+
+_HASHSET = "java.util.HashSet/3273092938"
+
+# Vanliga ämnesförkortningar i grundskolan -> fullständigt namn
+SUBJECT_NAMES = {
+    "Bi": "Biologi", "Bl": "Bild", "En": "Engelska", "Fy": "Fysik", "Ge": "Geografi",
+    "Hi": "Historia", "Hkk": "Hem- och konsumentkunskap", "Idh": "Idrott och hälsa",
+    "Ke": "Kemi", "Ma": "Matematik", "Mu": "Musik", "Mod": "Moderna språk",
+    "Re": "Religionskunskap", "Sh": "Samhällskunskap", "Sl": "Slöjd", "Sv": "Svenska",
+    "Sva": "Svenska som andraspråk", "Tk": "Teknik", "Ty": "Tyska", "Fr": "Franska",
+    "Sp": "Spanska", "Ml": "Modersmål", "NO": "NO", "SO": "SO",
+}
 
 
-def _looks_like_name(s: str) -> bool:
-    if not 2 <= len(s) <= 60 or not any(ch.isalpha() for ch in s):
-        return False
-    if _SHORT_ID.match(s) or _UUID.match(s) or _NOTIF_ID.match(s):
-        return False
-    if "/" in s or s.startswith(("java.", "schoolutil.", "com.")) or "@" in s:
-        return False
-    if re.match(r"^[a-z]:", s) or (":" in s and " " not in s):
-        return False  # sammansatta ID:n som v:<kurs>:<elev>:<år>
-    return "målen" not in s.lower()  # prognosvärden, inte kursnamn
+def parse_subject_names(resp: GwtResponse) -> dict[str, str]:
+    """getCompactProject -> {ämnes-ID: förkortning}.
 
-
-def course_neighbourhood(tables: list[list[str]], cid: str, width: int = 3) -> list[list[str]]:
-    """Strängarna runt ett kurs-ID (för debugloggen)."""
-    out = []
-    for t in tables:
-        if cid in t:
-            i = t.index(cid)
-            out.append(t[max(0, i - width): i + width + 1])
+    Ett Subject ligger i dataströmmen som [..., HashSet, namn, id]; kurs-ID:t
+    i getCourseEvaluations är ämnets ID.
+    """
+    t = resp.table
+    try:
+        hs = t.index(_HASHSET) + 1
+    except ValueError:
+        return {}
+    d = resp.data
+    out: dict[str, str] = {}
+    for i in range(2, len(d)):
+        if d[i - 2] != hs:
+            continue
+        sid, name = resp_str(resp, d[i]), resp_str(resp, d[i - 1])
+        if sid and name and _SUBJECT_ID.match(sid) and sid not in out:
+            out[sid] = name
     return out
 
 
-def course_names(tables: list[list[str]], ids: list[str]) -> dict[str, str]:
-    """Försök hitta kursnamn för kurs-ID:n i svarens strängtabeller.
+_SUBJECT_ID = re.compile(r"^u[0-9A-Za-z$_]{6}$")
 
-    Namnet förväntas ligga strax efter ID:t; sökningen stannar vid nästa
-    ID så att en grannkurs namn aldrig används. Saknas namn används ID:t.
-    """
-    names: dict[str, str] = {}
-    for cid in ids:
-        for t in tables:
-            if cid not in t:
-                continue
-            i = t.index(cid)
-            for s in t[i + 1: i + 4]:
-                if cid in s:
-                    continue
-                if _SHORT_ID.match(s) or _UUID.match(s):
-                    break
-                if _looks_like_name(s):
-                    names[cid] = s
-                    break
-            if cid in names:
-                break
-    return names
+
+def resp_str(resp: GwtResponse, v) -> str | None:
+    return resp.table[v - 1] if isinstance(v, int) and not isinstance(v, bool) and 0 < v <= len(resp.table) else None
+
+
+def subject_display_name(abbr: str) -> str:
+    return SUBJECT_NAMES.get(abbr, abbr)

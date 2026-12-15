@@ -14,8 +14,8 @@ from .const import (
 )
 from .gwt import (
     GwtError, GwtResponse, build_request, find_namespaces, find_students,
-    course_names, course_neighbourhood, parse_bundle_messages,
-    parse_course_evaluations, parse_response, user_id_candidates,
+    parse_bundle_messages, parse_course_evaluations, parse_response,
+    parse_subject_names, subject_display_name, user_id_candidates,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -52,6 +52,7 @@ class SchoolityClient:
         self.concern: str | None = None
         self._token: str | None = None
         self._bundle: GwtResponse | None = None
+        self._subjects: dict[str, str] = {}
 
     # ---------- låg nivå ----------
     def _set_cookie(self, name: str, value: str) -> None:
@@ -173,17 +174,30 @@ class SchoolityClient:
                          [raw_list, None, None, raw_int])
         resp = await self._post("/rpc?method=getCourseEvaluations", body, APP_MODULE, APP_PERMUTATION)
         evals = parse_course_evaluations(resp)
-        tables = [resp.table] + ([self._bundle.table] if self._bundle else [])
-        ids = [e["course"] for e in evals if e["course"]]
-        names = course_names(tables, ids)
+        if any(e["course"] and e["course"] not in self._subjects for e in evals):
+            try:
+                self._subjects = await self._subject_names()
+            except (GwtError, SchoolityError, ValueError, IndexError) as err:
+                _LOGGER.debug("Kunde inte hämta ämnesnamn: %s", err)
         for e in evals:
-            cid = e["course"]
-            e["course_id"] = cid
-            e["course"] = names.get(cid, cid)
-            if cid not in names:
-                _LOGGER.debug("Hittade inget kursnamn för %s, omgivning: %s",
-                              cid, course_neighbourhood(tables, cid))
+            sid = e["course"]
+            e["course_id"] = sid
+            abbr = self._subjects.get(sid)
+            e["course"] = subject_display_name(abbr) if abbr else sid
         return evals
+
+    async def _subject_names(self) -> dict[str, str]:
+        """Ämnes-ID -> förkortning, från getCompactProject(List<elev-ID>, false)."""
+        if not self.student_id:
+            return {}
+        raw_list = ("raw", [("s", "java.util.ArrayList/4159755760"), 1,
+                            ("s", _STR), ("s", self.student_id)])
+        body = self._app("schoolutil.client.RPCService", "getCompactProject",
+                         ["java.util.List", "Z"], [raw_list, False])
+        resp = await self._post("/rpc?method=getCompactProject", body, APP_MODULE, APP_PERMUTATION)
+        names = parse_subject_names(resp)
+        _LOGGER.debug("Ämnen från getCompactProject: %s", names)
+        return names
 
     async def _call(self, fn):
         try:
