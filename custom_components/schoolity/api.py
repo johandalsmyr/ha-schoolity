@@ -14,8 +14,8 @@ from .const import (
 )
 from .gwt import (
     GwtError, GwtResponse, build_request, find_namespaces, find_students,
-    parse_bundle_messages, parse_course_evaluations, parse_response,
-    user_id_candidates,
+    course_names, course_neighbourhood, parse_bundle_messages,
+    parse_course_evaluations, parse_response, user_id_candidates,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -172,7 +172,18 @@ class SchoolityClient:
         body = self._app("schoolutil.client.RPCService", "getCourseEvaluations", types,
                          [raw_list, None, None, raw_int])
         resp = await self._post("/rpc?method=getCourseEvaluations", body, APP_MODULE, APP_PERMUTATION)
-        return parse_course_evaluations(resp)
+        evals = parse_course_evaluations(resp)
+        tables = [resp.table] + ([self._bundle.table] if self._bundle else [])
+        ids = [e["course"] for e in evals if e["course"]]
+        names = course_names(tables, ids)
+        for e in evals:
+            cid = e["course"]
+            e["course_id"] = cid
+            e["course"] = names.get(cid, cid)
+            if cid not in names:
+                _LOGGER.debug("Hittade inget kursnamn för %s, omgivning: %s",
+                              cid, course_neighbourhood(tables, cid))
+        return evals
 
     async def _call(self, fn):
         try:

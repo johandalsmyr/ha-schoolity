@@ -242,3 +242,49 @@ def find_namespaces(resp: GwtResponse) -> tuple[str | None, str | None]:
     if ns and ns not in resp.table:
         ns = None
     return ns, concern
+
+
+_SHORT_ID = re.compile(r"^[a-z][0-9A-Za-z$_]{6}$")
+
+
+def _looks_like_name(s: str) -> bool:
+    if not 2 <= len(s) <= 60 or not any(ch.isalpha() for ch in s):
+        return False
+    if _SHORT_ID.match(s) or _UUID.match(s) or _NOTIF_ID.match(s):
+        return False
+    if "/" in s or s.startswith(("java.", "schoolutil.", "com.")) or "@" in s:
+        return False
+    return "målen" not in s.lower()  # prognosvärden, inte kursnamn
+
+
+def course_neighbourhood(tables: list[list[str]], cid: str, width: int = 3) -> list[list[str]]:
+    """Strängarna runt ett kurs-ID (för debugloggen)."""
+    out = []
+    for t in tables:
+        if cid in t:
+            i = t.index(cid)
+            out.append(t[max(0, i - width): i + width + 1])
+    return out
+
+
+def course_names(tables: list[list[str]], ids: list[str]) -> dict[str, str]:
+    """Försök hitta kursnamn för kurs-ID:n i svarens strängtabeller.
+
+    Namnet förväntas ligga strax efter ID:t; sökningen stannar vid nästa
+    ID så att en grannkurs namn aldrig används. Saknas namn används ID:t.
+    """
+    names: dict[str, str] = {}
+    for cid in ids:
+        for t in tables:
+            if cid not in t:
+                continue
+            i = t.index(cid)
+            for s in t[i + 1: i + 4]:
+                if _SHORT_ID.match(s) or _UUID.match(s):
+                    break
+                if _looks_like_name(s):
+                    names[cid] = s
+                    break
+            if cid in names:
+                break
+    return names
