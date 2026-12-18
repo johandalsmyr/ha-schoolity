@@ -5,6 +5,9 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN, GOAL_OK
+
+MSG_MAX = 30
+MSG_TEXT_MAX = 3000
 from .entity import SchoolityEntity
 from .gwt import WEEKDAYS
 
@@ -18,6 +21,8 @@ async def async_setup_entry(hass, entry, async_add_entities):
 class MessagesSensor(SchoolityEntity, SensorEntity):
     _attr_icon = "mdi:email-outline"
     _attr_native_unit_of_measurement = "st"
+    # listan blir stor (upp till 30 x 3000 tecken) – spara den inte i historiken
+    _unrecorded_attributes = frozenset({"meddelanden"})
 
     def __init__(self, c):
         super().__init__(c, "messages", "Meddelanden")
@@ -33,8 +38,8 @@ class MessagesSensor(SchoolityEntity, SensorEntity):
             "senaste_rubrik": msgs[0]["title"] if msgs else None,
             "senaste_avsandare": msgs[0]["author"] if msgs else None,
             "meddelanden": [
-                {"rubrik": m["title"], "avsandare": m["author"], "text": m["text"][:600]}
-                for m in msgs[:10]
+                {"rubrik": m["title"], "avsandare": m["author"], "text": m["text"][:MSG_TEXT_MAX]}
+                for m in msgs[:MSG_MAX]
             ],
         }
 
@@ -70,7 +75,10 @@ class GoalsSensor(SchoolityEntity, SensorEntity):
             "bedomda_amnen": d["evaluated"],
             "ej_bedomda": len(d["evaluations"]) - d["evaluated"],
             "risk": [{"kurs": e["course"], "prognos": e["evaluation"]} for e in d["goal_risk"]],
-            "per_kurs": {e["course"]: _course_line(e) for e in d["evaluations"]},
+            # per_kurs innehåller bara prognosen, så att automationer som jämför
+            # med "Når målen" fortsätter fungera; betyget ligger i egna attribut.
+            "per_kurs": {e["course"]: e["evaluation"] or "–" for e in d["evaluations"]},
+            "per_kurs_med_betyg": {e["course"]: _course_line(e) for e in d["evaluations"]},
             "betyg": {e["course"]: e["grade"] for e in d["evaluations"] if e.get("grade")},
             "betyg_termin": next((e["grade_term"] for e in d["evaluations"] if e.get("grade_term")), None),
             "betyg_alla_terminer": {e["course"]: e["grades"] for e in d["evaluations"] if e.get("grades")},
