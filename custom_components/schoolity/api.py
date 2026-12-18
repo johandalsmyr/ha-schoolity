@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from datetime import date
 
 import aiohttp
@@ -15,12 +16,14 @@ from .const import (
 from .gwt import (
     GwtError, GwtResponse, build_request, find_namespaces, find_page_id, find_students,
     page_html, parse_assignments, parse_bundle_messages, parse_course_evaluations,
-    parse_menu, parse_response, parse_subject_names, student_user_id,
+    parse_menu, parse_response, parse_subject_curricula,
+    parse_subject_grades, parse_subject_names, student_user_id,
     subject_display_name, user_id_candidates,
 )
 
 _LOGGER = logging.getLogger(__name__)
 _STR = "java.lang.String/2004016611"
+GRADES_INTERVAL = 6 * 3600  # sekunder
 
 
 class AuthError(Exception):
@@ -55,6 +58,9 @@ class SchoolityClient:
         self._bundle: GwtResponse | None = None
         self._subjects: dict[str, str] = {}
         self._menu_page: str | None = None
+        self._curricula: dict[str, str] = {}
+        self._grades: dict[str, dict[str, str]] = {}
+        self._grades_at = 0.0
 
     # ---------- låg nivå ----------
     def _set_cookie(self, name: str, value: str) -> None:
@@ -198,8 +204,35 @@ class SchoolityClient:
                          ["java.util.List", "Z"], [raw_list, False])
         resp = await self._post("/rpc?method=getCompactProject", body, APP_MODULE, APP_PERMUTATION)
         names = parse_subject_names(resp)
-        _LOGGER.debug("Ämnen från getCompactProject: %s", names)
+        self._curricula = parse_subject_curricula(resp)
+        _LOGGER.debug("Ämnen från getCompactProject: %s, ämnesplaner: %s", names, self._curricula)
         return names
+
+    async def _grades_for(self, subject_ids: list[str]) -> dict[str, dict[str, str]]:
+        """Betyg per ämne {ämnes-ID: {"åk 6 HT": "E"}}; hämtas högst var 6:e timme."""
+        if time.monotonic() - self._grades_at < GRADES_INTERVAL and self._grades:
+            return self._grades
+        if not self.student_id:
+            return self._grades
+        if not self._curricula:
+            self._subjects = await self._subject_names()
+        grades: dict[str, dict[str, str]] = {}
+        for sid in subject_ids:
+            cid = self._curricula.get(sid)
+            if not cid:
+                continue  # ämnen utan ämnesplan (t.ex. temadagar) har inga betyg
+            # Type=0, Site=null, elev-ID, ämnesplan, läsår, false, null, false.
+            # Skicka aldrig null för elev-ID/ämnesplan: då loggar Schoolity ut sessionen.
+            raw_type = ("raw", [("s", "schoolutil.shared.layout.Type/924496948"), 0])
+            body = self._app("schoolutil.client.RPCService", "getCourseOrSubjectData",
+                             ["schoolutil.shared.layout.Type/924496948",
+                              "schoolutil.client.Site/3284783684", _STR, _STR, "I", "Z", _STR, "Z"],
+                             [raw_type, None, self.student_id, cid, school_year(), False, None, False])
+            resp = await self._post("/rpc?method=getCourseOrSubjectData", body,
+                                    APP_MODULE, APP_PERMUTATION)
+            grades[sid] = parse_subject_grades(resp)["grades"]
+        self._grades, self._grades_at = grades, time.monotonic()
+        return grades
 
     async def _assignments(self) -> list[dict]:
         """Elevens uppgifter/läxor/prov för läsåret."""
@@ -276,6 +309,16 @@ class SchoolityClient:
         messages = parse_bundle_messages(self._bundle) if self._bundle else []
         evals = await self._call(self._evaluations)
         with_eval = [e for e in evals if e["evaluation"]]
+
+        async def grades():
+            return await self._grades_for([e["course_id"] for e in evals if e.get("course_id")])
+        all_grades = await self._optional("betyg", grades, {})
+        for e in evals:
+            g = all_grades.get(e.get("course_id"), {})
+            e["grades"] = g
+            last = list(g)[-1] if g else None  # senaste terminen med betyg
+            e["grade"] = g[last] if last else None
+            e["grade_term"] = last
         assignments = await self._optional("uppgifter", self._assignments, [])
         menu = await self._optional("matsedel", self._menu, None)
         return {

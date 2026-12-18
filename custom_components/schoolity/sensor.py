@@ -39,6 +39,14 @@ class MessagesSensor(SchoolityEntity, SensorEntity):
         }
 
 
+def _course_line(e) -> str:
+    """t.ex. 'Når målen · åk 6 HT: C'."""
+    text = e["evaluation"] or "–"
+    if e.get("grade"):
+        text += f" · {e['grade_term']}: {e['grade']}"
+    return text
+
+
 class GoalsSensor(SchoolityEntity, SensorEntity):
     _attr_icon = "mdi:school"
 
@@ -62,7 +70,10 @@ class GoalsSensor(SchoolityEntity, SensorEntity):
             "bedomda_amnen": d["evaluated"],
             "ej_bedomda": len(d["evaluations"]) - d["evaluated"],
             "risk": [{"kurs": e["course"], "prognos": e["evaluation"]} for e in d["goal_risk"]],
-            "per_kurs": {e["course"]: e["evaluation"] or "–" for e in d["evaluations"]},
+            "per_kurs": {e["course"]: _course_line(e) for e in d["evaluations"]},
+            "betyg": {e["course"]: e["grade"] for e in d["evaluations"] if e.get("grade")},
+            "betyg_termin": next((e["grade_term"] for e in d["evaluations"] if e.get("grade_term")), None),
+            "betyg_alla_terminer": {e["course"]: e["grades"] for e in d["evaluations"] if e.get("grades")},
         }
 
 

@@ -401,3 +401,67 @@ def parse_menu(html: str) -> dict:
         else:
             cur["dishes"].append(line)
     return {"week": week, "days": days}
+
+
+# ---------- betyg (RPCService.getCourseOrSubjectData) ----------
+_SUBJECT_T = "schoolutil.client.Subject/3368943720"
+_CID = re.compile(r"^c[0-9A-Za-z$_]{11}$")
+_STR_ARR_T = "[Ljava.lang.String;/2600011424"
+_GRADE = re.compile(r"^(A|B|C|D|E|F|-)$")
+GRADE_SLOTS = 18  # åk 1 HT, åk 1 VT, ... åk 9 VT
+
+
+def parse_subject_curricula(resp: GwtResponse) -> dict[str, str]:
+    """getCompactProject -> {ämnes-ID: ämnesplans-ID (c...)}.
+
+    Varje Subject börjar med sin typtagg; ämnesplans-ID:t ligger strax under
+    taggen och ämnets [HashSet, namn, id] strax ovanför nästa Subject-tagg.
+    """
+    t, d = resp.table, resp.data
+    try:
+        subj_t = t.index(_SUBJECT_T) + 1
+        hs = t.index(_HASHSET) + 1
+    except ValueError:
+        return {}
+    tags = sorted((i for i, v in enumerate(d) if v == subj_t), reverse=True)
+    out: dict[str, str] = {}
+    for k, j in enumerate(tags):
+        lo = tags[k + 1] if k + 1 < len(tags) else 0
+        cid = next((s for x in range(j - 1, max(lo, j - 15), -1)
+                    if (s := resp_str(resp, d[x])) and _CID.match(s)), None)
+        sid = None
+        for x in range(lo + 2, min(j, lo + 12)):
+            s = resp_str(resp, d[x])
+            if s and _SUBJECT_ID.match(s) and d[x - 2] == hs:
+                sid = s
+                break
+        if cid and sid:
+            out[sid] = cid
+    return out
+
+
+def grade_slot_name(i: int) -> str:
+    return f"åk {i // 2 + 1} {'HT' if i % 2 == 0 else 'VT'}"
+
+
+def parse_subject_grades(resp: GwtResponse) -> dict:
+    """getCourseOrSubjectData -> {"grades": {"åk 6 HT": "E", ...}}.
+
+    Svaret har flera String[18] (en plats per termin åk 1 HT–åk 9 VT); betygen
+    är den array vars ifyllda värden alla är A–F eller -.
+    """
+    t, d = resp.table, resp.data
+    try:
+        arr_t = t.index(_STR_ARR_T) + 1
+    except ValueError:
+        return {"grades": {}}
+    grades: dict[str, str] = {}
+    for p in range(len(d) - 1, GRADE_SLOTS + 1, -1):
+        if d[p] != arr_t or d[p - 1] != GRADE_SLOTS:
+            continue
+        vals = [resp_str(resp, d[p - 2 - x]) for x in range(GRADE_SLOTS)]
+        filled = [v for v in vals if v]
+        if filled and all(_GRADE.match(v) for v in filled):
+            grades = {grade_slot_name(i): v for i, v in enumerate(vals) if v}
+            break
+    return {"grades": grades}

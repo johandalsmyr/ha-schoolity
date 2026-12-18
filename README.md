@@ -18,12 +18,12 @@ Kopiera `custom_components/schoolity` till `config/custom_components/` och start
 | Entitet | Beskrivning |
 |---|---|
 | `sensor.…_meddelanden` | Antal meddelanden; de senaste 10 finns som attribut |
-| `sensor.…_prognos` | `Når målen`, `Risk i N ämnen` eller `Ingen prognos`; per kurs som attribut |
+| `sensor.…_prognos` | `Når målen`, `Risk i N ämnen` eller `Ingen prognos`; per kurs (prognos + senaste betyg, t.ex. `Når målen · åk 6 HT: C`) och alla terminers betyg som attribut |
 | `binary_sensor.…_risk_att_inte_na_malen` | På om någon kurs har annan prognos än "Når målen" |
 | `sensor.…_kommande_uppgifter` | Antal prov/läxor med datum från idag; nästa uppgift och listor som attribut |
 | `sensor.…_lunch_idag` | Dagens lunch; hela veckans matsedel som attribut (kräver att skolan har en sida "Matsedel" i Schoolity) |
 
-Data hämtas var 30:e minut.
+Data hämtas var 30:e minut (betyg högst var 6:e timme).
 
 ## Händelser
 - `schoolity_new_message` – nytt meddelande: `student`, `title`, `author`, `text`
